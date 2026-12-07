@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import re
 import stat
+import struct
 import unicodedata
 import zipfile
 
@@ -55,6 +56,17 @@ def _portable(parts):
     return tuple(unicodedata.normalize("NFC", p).casefold().rstrip(" .") for p in parts)
 
 
+def _has_unicode_path(extra):
+    """Walk extra-field records, not arbitrary bytes inside their bodies."""
+    offset = 0
+    while offset + 4 <= len(extra):
+        field_id, size = struct.unpack_from("<HH", extra, offset)
+        if field_id == 0x7075:
+            return True
+        offset += 4 + size
+    return False
+
+
 def audit(path: str | Path, limits: Limits | None = None) -> dict:
     """Return a deterministic, JSON-serializable report or raise a ZIP/IO error.
 
@@ -97,6 +109,9 @@ def audit(path: str | Path, limits: Limits | None = None) -> dict:
             entry["portable"] = _portable(entry["parts"])
             entries.append(entry)
 
+            if _has_unicode_path(info.extra):
+                add("unicode_path_extra",
+                    "Unicode Path extra field can supply an alternate extraction name", entry)
             if not name or not entry["parts"]:
                 add("empty_target", "Name resolves to an empty target", entry)
             if any(unicodedata.category(c).startswith("C") for c in name):

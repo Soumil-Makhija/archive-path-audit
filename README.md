@@ -47,6 +47,7 @@ All findings fail the audit; there are no silent allowlists or automatic repairs
 | Nonportable or ambiguous path | Backslashes, repeated separators, dot components, empty target |
 | Windows name hazards | Device names, reserved characters (including colon/alternate stream syntax), trailing dots/spaces |
 | Nonprinting characters | NUL, newlines, terminal controls, Unicode format characters |
+| Alternate path metadata | Info-ZIP Unicode Path extra field (`0x7075`) |
 | Target collisions | Exact/lexical duplicates, casefold, NFC Unicode and trailing-dot/space aliases; implicit parent directories included |
 | File/directory conflicts | File `a` alongside `a/b` or directory `a/`, in either archive order |
 | Special entries | Unix symlinks, devices, sockets, FIFOs; inconsistent directory flags or nonempty directories |
@@ -55,6 +56,19 @@ All findings fail the audit; there are no silent allowlists or automatic repairs
 | Path budgets | UTF-8 full-name bytes, component bytes, nesting depth |
 
 ZIP member names and archive paths are JSON-escaped in text output. JSON uses schema version `1`, 1-based central-directory member indices, stable finding codes, related-member indices for collisions, declared totals and active limits. Findings are ordered by member index (archive findings first), code and related member. Repeating an audit of the same archive with the same path and limits gives the same output.
+
+The `unicode_path_extra` finding rejects any central-directory Info-ZIP Unicode
+Path extra field. That field can supply a filename different from the original
+central-directory name checked by this audit; see [ZIP specification section 4.6.9](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT).
+This conservative policy also rejects legitimate fields whose alternate name
+matches the ordinary name, as well as unsupported versions or invalid field
+bodies. The audit does not use the alternate name or its CRC to decide whether
+to accept a field; it reports the original name and one finding per member.
+Python's ZIP parser may decode and validate these fields before the audit runs;
+malformed fields can instead produce an archive error (exit 2), depending on the
+Python version. Ordinary UTF-8 filenames without this field remain supported.
+Local-header-only fields and other alternate-name extensions are outside this
+check.
 
 The Python API is `from archive_path_audit import audit, Limits`; `audit(path, Limits(...))` returns the same report dictionary and raises IO/ZIP errors to the caller.
 

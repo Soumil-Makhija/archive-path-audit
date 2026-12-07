@@ -3,4 +3,4 @@
 from .audit import Limits, audit
 
 __all__ = ["Limits", "audit"]
-__version__ = "0.2.0"
+__version__ = "0.2.1"
