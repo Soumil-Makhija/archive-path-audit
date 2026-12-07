@@ -52,6 +52,7 @@ All findings fail the audit; there are no silent allowlists or automatic repairs
 | Special entries | Unix symlinks, devices, sockets, FIFOs; inconsistent directory flags or nonempty directories |
 | Encryption | Traditional or strong encryption flags |
 | Declared budgets | Member count, member bytes, total expanded bytes, expansion ratio |
+| Path budgets | UTF-8 full-name bytes, component bytes, nesting depth |
 
 ZIP member names and archive paths are JSON-escaped in text output. JSON uses schema version `1`, 1-based central-directory member indices, stable finding codes, related-member indices for collisions, declared totals and active limits. Findings are ordered by member index (archive findings first), code and related member. Repeating an audit of the same archive with the same path and limits gives the same output.
 
@@ -65,8 +66,32 @@ The Python API is `from archive_path_audit import audit, Limits`; `audit(path, L
 | `--max-member-bytes` | 104,857,600 |
 | `--max-total-bytes` | 1,073,741,824 |
 | `--max-ratio` | 1,000 |
+| `--max-path-bytes` | 4,096 |
+| `--max-component-bytes` | 255 |
+| `--max-depth` | 128 |
 
 Limits are inclusive and nonnegative. Zero is an actual limit, not a disable switch. The ratio compares declared expanded bytes with declared compressed bytes per entry; an empty member has ratio zero and a nonempty member with zero compressed bytes always fails. Sizes include duplicate entries and directory payload declarations. Set larger finite limits explicitly for archives that intentionally exceed the defaults.
+
+Path limits use the decoded central-directory name encoded as UTF-8, regardless
+of its original ZIP encoding. `--max-path-bytes` counts the entire original name,
+including separators and a directory's trailing slash. `--max-component-bytes`
+checks every component, including parent directories; both slash styles separate
+components. `--max-depth` counts every nonempty component before resolving dot or
+parent components, so `a/./b` has depth 3 and `a/b/` has depth 2. Limits are
+configurable policy thresholds, not guarantees about any destination filesystem.
+
+For example, enforce short names and shallow directory trees before a deployment:
+
+```sh
+archive-path-audit release.zip --max-path-bytes 240 --max-component-bytes 100 --max-depth 8
+```
+
+JSON uses the codes `path_size_limit`, `component_size_limit` and
+`path_depth_limit`, at most once each per member. Entries exceeding the depth
+limit are rejected and omitted from collision comparisons, which use prefix
+indexes whose cost grows with depth. Other path, type and byte-budget checks
+still run on those entries. Raising the depth limit also raises this indexing
+cost.
 
 ## Limits of this preflight
 
@@ -86,4 +111,6 @@ python3 -m pip check
 
 Tests build real ZIPs, including patched malformed names and metadata, exercise CLI exits, check budget boundaries and verify that no member is opened and the archive remains unchanged. CI installs the package and runs the suite on Python 3.11 and 3.14 on Ubuntu and Windows.
 
-The v0.1 milestone covers ZIP metadata inspection. Possible later increments: additional archive formats and separately isolated CRC/payload validation. These are outside the current scope.
+Version 0.2 adds configurable path-size and nesting budgets to ZIP metadata
+inspection. Possible later increments: additional archive formats and separately
+isolated CRC/payload validation. These are outside the current scope.

@@ -16,9 +16,13 @@ class Limits:
     max_member_bytes: int = 100 * 1024 * 1024
     max_total_bytes: int = 1024 * 1024 * 1024
     max_ratio: float = 1000.0
+    max_path_bytes: int = 4096
+    max_component_bytes: int = 255
+    max_depth: int = 128
 
     def __post_init__(self):
-        for field in ("max_members", "max_member_bytes", "max_total_bytes"):
+        for field in ("max_members", "max_member_bytes", "max_total_bytes",
+                      "max_path_bytes", "max_component_bytes", "max_depth"):
             value = getattr(self, field)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{field} must be a nonnegative integer")
@@ -84,10 +88,12 @@ def audit(path: str | Path, limits: Limits | None = None) -> dict:
             name = info.orig_filename
             slash = name.replace("\\", "/")
             components = slash.split("/")
+            depth = sum(bool(component) for component in components)
             mode = info.external_attr >> 16 if info.create_system == 3 else 0
             kind = stat.S_IFMT(mode)
             directory = slash.endswith("/") or kind == stat.S_IFDIR or bool(info.external_attr & 0x10)
-            entry = {"index": index, "name": name, "parts": _parts(name), "directory": directory}
+            entry = {"index": index, "name": name, "parts": _parts(name),
+                     "directory": directory, "depth": depth}
             entry["portable"] = _portable(entry["parts"])
             entries.append(entry)
 
@@ -109,6 +115,15 @@ def audit(path: str | Path, limits: Limits | None = None) -> dict:
                 add("windows_name", "Name contains a Windows-reserved character", entry)
             if any(p.split(".", 1)[0].rstrip(" ").upper() in _RESERVED for p in components):
                 add("reserved_name", "Name contains a Windows device name", entry)
+            path_bytes = len(name.encode("utf-8"))
+            if path_bytes > limits.max_path_bytes:
+                add("path_size_limit", f"{path_bytes} UTF-8 path bytes exceeds {limits.max_path_bytes}", entry)
+            component_bytes = max((len(p.encode("utf-8")) for p in components), default=0)
+            if component_bytes > limits.max_component_bytes:
+                add("component_size_limit",
+                    f"{component_bytes} UTF-8 bytes in longest component exceeds {limits.max_component_bytes}", entry)
+            if depth > limits.max_depth:
+                add("path_depth_limit", f"{depth} path components exceeds {limits.max_depth}", entry)
             if kind == stat.S_IFLNK:
                 add("symlink", "Unix symlink entry; target is not read", entry)
             elif kind not in (0, stat.S_IFREG, stat.S_IFDIR):
@@ -127,7 +142,10 @@ def audit(path: str | Path, limits: Limits | None = None) -> dict:
     exact = {}
     prefixes = {}
     files = {}
-    for entry in entries:
+    # Prefix tuples take quadratic space in path depth. Already-rejected deep
+    # entries must not enter that index (or its matching pass below).
+    indexed_entries = [entry for entry in entries if entry["depth"] <= limits.max_depth]
+    for entry in indexed_entries:
         key = entry["parts"]
         prior = exact.get(key)
         if prior is not None:
@@ -148,7 +166,7 @@ def audit(path: str | Path, limits: Limits | None = None) -> dict:
         if not entry["directory"]:
             files.setdefault(entry["portable"], entry)
 
-    for entry in entries:
+    for entry in indexed_entries:
         key = entry["portable"]
         for length in range(1, len(key)):
             prior = files.get(key[:length])

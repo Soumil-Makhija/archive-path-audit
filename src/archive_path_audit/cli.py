@@ -23,12 +23,16 @@ def main(argv=None):
     parser.add_argument("archive", help="ZIP archive path")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     defaults = Limits()
-    for option in ("max_members", "max_member_bytes", "max_total_bytes"):
+    for option in ("max_members", "max_member_bytes", "max_total_bytes",
+                   "max_path_bytes", "max_component_bytes", "max_depth"):
         parser.add_argument("--" + option.replace("_", "-"), type=_nonnegative, default=getattr(defaults, option))
     parser.add_argument("--max-ratio", type=float, default=defaults.max_ratio)
     args = parser.parse_args(argv)
     try:
-        limits = Limits(args.max_members, args.max_member_bytes, args.max_total_bytes, args.max_ratio)
+        limits = Limits(max_members=args.max_members, max_member_bytes=args.max_member_bytes,
+                        max_total_bytes=args.max_total_bytes, max_ratio=args.max_ratio,
+                        max_path_bytes=args.max_path_bytes,
+                        max_component_bytes=args.max_component_bytes, max_depth=args.max_depth)
     except ValueError as error:
         parser.error(str(error))
     try:
